@@ -82,6 +82,16 @@ if (POWERSHELL_EXECUTABLE)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_build_updater.cmake"
     )
     set_tests_properties(build_updater_tests PROPERTIES TIMEOUT 30)
+
+    add_test(
+        NAME publish_tests
+        COMMAND "${CMAKE_COMMAND}"
+            "-DPOWERSHELL_EXECUTABLE=${POWERSHELL_EXECUTABLE}"
+            "-DPUBLISH_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/scripts/publish.ps1"
+            "-DTEST_EXE=$<TARGET_FILE:regression_tests>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_publish.cmake"
+    )
+    set_tests_properties(publish_tests PROPERTIES TIMEOUT 60)
 elseif (WIN32)
-    message(FATAL_ERROR "PowerShell executable not found; cannot register build_updater_tests.")
+    message(FATAL_ERROR "PowerShell executable not found; cannot register build_updater_tests and publish_tests.")
 endif()

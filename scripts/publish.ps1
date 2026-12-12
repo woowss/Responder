@@ -100,11 +100,18 @@ try {
     }
 
     if (-not $SkipDistDir) {
-        if (Test-Path -LiteralPath $targetDist) {
-            Remove-Item -LiteralPath $targetDist -Recurse -Force
-        }
         New-Item -ItemType Directory -Path $targetDist -Force | Out-Null
-        Copy-Item -Path (Join-Path $stage '*') -Destination $targetDist -Recurse -Force
+        Copy-Item -LiteralPath (Join-Path $stage 'Server.exe') -Destination (Join-Path $targetDist 'Server.exe') -Force
+
+        $distAssets = Join-Path $targetDist 'assets'
+        if (Test-Path -LiteralPath $distAssets) {
+            Remove-Item -LiteralPath $distAssets -Recurse -Force
+        }
+        Copy-Item -LiteralPath (Join-Path $stage 'assets') -Destination $distAssets -Recurse -Force
+
+        $distData = Join-Path $targetDist 'data'
+        New-Item -ItemType Directory -Path $distData -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $stageData 'ai.example.json') -Destination (Join-Path $distData 'ai.example.json') -Force
     }
 
     Move-Item -LiteralPath $tmpZip -Destination $targetZip -Force

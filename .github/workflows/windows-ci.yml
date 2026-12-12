@@ -133,6 +133,38 @@ jobs:
             throw "Expected dist\Responder-x64.zip"
           }
 
+          # Verify republishing via scripts/build.ps1 preserves existing runtime data & logs in dist/Responder-x64
+          $distDir = ".\dist\Responder-x64"
+          $sentinelProblems = Join-Path $distDir "data\problems\choice_1.json"
+          $sentinelComp = Join-Path $distDir "data\competitions\sample\competition.json"
+          $sentinelAi = Join-Path $distDir "data\ai.json"
+          $sentinelLog = Join-Path $distDir "server.log"
+          New-Item -ItemType Directory -Path (Split-Path $sentinelProblems -Parent) -Force | Out-Null
+          New-Item -ItemType Directory -Path (Split-Path $sentinelComp -Parent) -Force | Out-Null
+          Set-Content -LiteralPath $sentinelProblems -Value '{"id":1,"content":"Keep me"}' -Encoding UTF8 -NoNewline
+          Set-Content -LiteralPath $sentinelComp -Value '{"name":"Keep match"}' -Encoding UTF8 -NoNewline
+          Set-Content -LiteralPath $sentinelAi -Value '{"enabled":true}' -Encoding UTF8 -NoNewline
+          Set-Content -LiteralPath $sentinelLog -Value "existing log`n" -Encoding UTF8 -NoNewline
+          & pwsh -NoProfile -File .\scripts\build.ps1 -OutputDirectory .\dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-Content -LiteralPath $sentinelProblems -Raw -Encoding UTF8) -ne '{"id":1,"content":"Keep me"}' -or
+              (Get-Content -LiteralPath $sentinelComp -Raw -Encoding UTF8) -ne '{"name":"Keep match"}' -or
+              (Get-Content -LiteralPath $sentinelAi -Raw -Encoding UTF8) -ne '{"enabled":true}' -or
+              (Get-Content -LiteralPath $sentinelLog -Raw -Encoding UTF8) -ne "existing log`n") {
+            throw "Republishing overwrote or deleted runtime data/logs under dist\Responder-x64"
+          }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zipArchive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path ".\dist\Responder-x64.zip").Path)
+          try {
+            $leaked = $zipArchive.Entries | Where-Object { $_.FullName -match '^(data/(problems|competitions|ai\.json)|server\.log)' }
+            if ($leaked) {
+              throw "Republish ZIP leaked runtime files: $($leaked.FullName -join ', ')"
+            }
+          } finally {
+            $zipArchive.Dispose()
+          }
+          Remove-Item -LiteralPath (Join-Path $distDir "data\problems"), (Join-Path $distDir "data\competitions"), $sentinelAi, $sentinelLog -Recurse -Force
+
       - name: Verify Release|x64 PE, version, and manifest
         shell: pwsh
         run: pwsh -File .\tests\smoke_test.ps1 -ExePath .\dist\Responder-x64\Server.exe -VerifyPeOnly

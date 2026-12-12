@@ -71,13 +71,14 @@ ctest --test-dir build_cmake --output-on-failure -C Release
 - `cpp_regression_tests`（40 组）：覆盖安全认证/会话(12h TTL+24h 上限)/CSRF/去全局死锁限流/全方法 Pre-Routing 门禁与 503 过载保护、网络端口绑定恢复、严格题库解析与多代恢复、并发比赛列表与持久化、真暂停与抽题幂等、`session` 回滚、AI 审查 P0/P1 流程（含重定向拦截、并发互斥、异步取消、缓存失效、可容错 `tags` 与确定性删除审计）以及 JSON API 契约与日志轮转。
 - `js_display_flow_tests`（18 组）：校验 `assets/templates/competition_display.html` 与大屏 6+1 JS 模块流程（401/403 恢复、轮答/抢答、确认计分、单飞锁/超时取消、键盘过滤、deadline 倒计时与恢复校准不叠加扣秒）及表单动态增删队伍。
 - `build_updater_tests`：测试 `scripts/update_build.ps1` 的 UTF-8 无 BOM 版本自增、损坏/GBK 输入拒写与缺失文件失败保护。
+- `publish_tests`：测试 `scripts/publish.ps1` 重复发布时仅更新发布产物（`Server.exe`、`assets/`、`data/ai.example.json`），完整保留已有运行期 `data/`（题库、比赛、`ai.json`、`desktop.ini`）与 `server.log`，且 ZIP 包不泄漏运行数据。
 
 > 面向开发者的架构说明、重构变更、接口契约与最新验证记录见
 > [`HANDOFF.md`](HANDOFF.md)（Build 526 早期历史基线归档见 [`开发者交接文档.md`](开发者交接文档.md)）。
 
 ## 打包部署
 
-若已通过 Visual Studio 或 MSBuild 编译 `x64\Release\Server.exe`，可直接运行 `./scripts/publish.ps1`（或根目录兼容入口 `./publish.ps1`）。脚本检查 `assets/` 静态资源引用完整性与 12 MB 体积上限，生成可直接运行的 `dist/Responder-x64/` 目录（含 `Server.exe`、`assets/`、`data/ai.example.json`）与 ZIP 包，并输出 SHA-256 摘要。支持 `./tests/smoke_test.ps1 -ExePath .\dist\Responder-x64\Server.exe -AssetsDir .\dist\Responder-x64\assets -Port 18087` 验证 PE/版本/清单/`--version` 及全链路 HTTP 路由。
+若已通过 Visual Studio 或 MSBuild 编译 `x64\Release\Server.exe`，可直接运行 `./scripts/publish.ps1`（或根目录兼容入口 `./publish.ps1`）。脚本检查 `assets/` 静态资源引用完整性与 12 MB 体积上限，生成可直接运行的 `dist/Responder-x64/` 目录（含 `Server.exe`、`assets/`、`data/ai.example.json`）与 ZIP 包，并输出 SHA-256 摘要；重复执行时仅刷新 `Server.exe`、`assets/` 与 `data/ai.example.json`，不会删除 `dist/Responder-x64/` 中已有运行期 `data/` 或 `server.log`。支持 `./tests/smoke_test.ps1 -ExePath .\dist\Responder-x64\Server.exe -AssetsDir .\dist\Responder-x64\assets -Port 18087` 验证 PE/版本/清单/`--version` 及全链路 HTTP 路由。
 
 ## 源码结构（关键文件）
 
