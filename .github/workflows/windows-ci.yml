@@ -67,21 +67,75 @@ jobs:
             Write-Warning "VS v145 (v180) MSBuild props not detected under $vsPath; verify runner Visual Studio version."
           }
 
+      - name: Verify legacy build_updater binary is removed
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath ".\Server\build_updater.exe") {
+            throw "Legacy prebuilt Server/build_updater.exe must not exist in repository"
+          }
+
       - name: Build Debug|x64
         shell: pwsh
         run: |
-          & $env:MSBUILD_EXE "Responder by STA.slnx" /p:Configuration=Debug /p:Platform=x64 /p:PreBuildEventUseInBuild=false /m
+          New-Item -ItemType Directory -Path ".\build_ci" -Force | Out-Null
+          & $env:MSBUILD_EXE "Responder by STA.slnx" /p:Configuration=Debug /p:Platform=x64 /p:PreBuildEventUseInBuild=false /m "/flp:LogFile=build_ci\msbuild_debug.log;Encoding=UTF-8"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $debugLog = Get-Content -LiteralPath ".\build_ci\msbuild_debug.log" -Raw -Encoding UTF8
+          if ($debugLog -match '\bC4828\b') {
+            throw "Detected C4828 encoding warning in Debug|x64 build"
+          }
 
-      - name: Build Release|x64
+      - name: Verify PreBuildEvent increments build.h cleanly without C4828
         shell: pwsh
         run: |
-          & $env:MSBUILD_EXE "Responder by STA.slnx" /p:Configuration=Release /p:Platform=x64 /p:PreBuildEventUseInBuild=false /m
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $buildHeader = ".\Server\build.h"
+          $origBytes = [System.IO.File]::ReadAllBytes((Resolve-Path $buildHeader).Path)
+          try {
+            $origText = [System.Text.Encoding]::UTF8.GetString($origBytes)
+            if ($origText -notmatch '(?m)^\s*#define\s+PROGRAM_BUILD\s+(\d+)\b') {
+              throw "Failed to parse initial PROGRAM_BUILD"
+            }
+            $origBuild = [int]$Matches[1]
+            $expectedNext = $origBuild + 1
+            pwsh -NoProfile -File .\scripts\build.ps1 -IncrementBuild -BuildOnly
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $updatedText = Get-Content -LiteralPath $buildHeader -Raw -Encoding UTF8
+            if ($updatedText -notmatch "(?m)^\s*#define\s+PROGRAM_BUILD\s+$expectedNext\b") {
+              throw "Expected PROGRAM_BUILD=$expectedNext after -IncrementBuild, got:`n$updatedText"
+            }
+            pwsh -NoProfile -File .\tests\smoke_test.ps1 -ExePath .\x64\Release\Server.exe -ExpectedBuild $expectedNext -VerifyPeOnly
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            [System.IO.File]::WriteAllBytes((Resolve-Path $buildHeader).Path, $origBytes)
+            Remove-Item -LiteralPath ".\x64\Release" -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath ".\Server\x64\Release" -Recurse -Force -ErrorAction SilentlyContinue
+          }
 
-      - name: Verify Release|x64 PE subsystem is Windows GUI
+      - name: Build and publish Release|x64 via scripts/build.ps1
         shell: pwsh
-        run: pwsh -File .\tests\smoke_test.ps1 -ExePath .\x64\Release\Server.exe -VerifyPeOnly
+        run: |
+          & pwsh -NoProfile -File .\scripts\build.ps1 -OutputDirectory .\dist | Tee-Object -Variable buildLines
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $joined = $buildLines -join "`n"
+          if ($joined -match '\bC4828\b') {
+            throw "Detected C4828 encoding warning in Release|x64 build"
+          }
+          if ($joined -notmatch 'SHA256\s*:\s*[0-9A-Fa-f]{64}') {
+            throw "Expected scripts/build.ps1 output to print SHA256 hash"
+          }
+          if (-not (Test-Path -LiteralPath ".\dist\Responder-x64\Server.exe" -PathType Leaf)) {
+            throw "Expected runnable directory dist\Responder-x64\Server.exe"
+          }
+          if (-not (Test-Path -LiteralPath ".\dist\Responder-x64\data\ai.example.json" -PathType Leaf)) {
+            throw "Expected dist\Responder-x64\data\ai.example.json"
+          }
+          if (-not (Test-Path -LiteralPath ".\dist\Responder-x64.zip" -PathType Leaf)) {
+            throw "Expected dist\Responder-x64.zip"
+          }
+
+      - name: Verify Release|x64 PE, version, and manifest
+        shell: pwsh
+        run: pwsh -File .\tests\smoke_test.ps1 -ExePath .\dist\Responder-x64\Server.exe -VerifyPeOnly
 
       - name: Strict /W4 /WX static checks and CMake + CTest suite
         shell: pwsh
@@ -97,7 +151,7 @@ jobs:
             ".\Server\problem_review.cpp",
             ".\Server\problem_pages.cpp",
             ".\Server\Server.cpp",
-            ".\Server\build_updater.cpp"
+            ".\Server\main.cpp"
           )
           foreach ($src in $w4Files) {
             cl /nologo /c /EHsc /std:c++20 /utf-8 /W4 /WX /DWIN32_LEAN_AND_MEAN /DNOMINMAX /IServer $src /Fo".\build_ci\$([IO.Path]::GetFileNameWithoutExtension($src))_w4.obj"
@@ -121,7 +175,7 @@ jobs:
           ctest --test-dir build_cmake --output-on-failure -C Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Create and unpack deployment ZIP
+      - name: Create and unpack deployment ZIP via root publish.ps1
         shell: pwsh
         run: |
           ./publish.ps1
